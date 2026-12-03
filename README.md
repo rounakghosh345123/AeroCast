@@ -71,13 +71,13 @@ Only features that exist in the current code are listed.
 - Station dropdown populated from the exported results (a single station in the current export).
 - Responsive layout, skeleton loading states, and explicit empty/error states (including "AeroCast backend unavailable").
 
-*Note on "historical" charts:* the dashboard chart shows the **latest observation plus the forecasts**, not a multi-day observed history. The notebook additionally saves static figures that include the preceding 72 hours of observations (`evaluation/figures/`).
+*Note on "historical" charts:* the dashboard chart shows the **latest observation plus the forecasts**, not a multi-day observed history. The notebook additionally saves static figures that include the preceding 72 hours of observations (`AeroCast_Dashboard/backend/evaluation/figures/`).
 
 ---
 
 ## 3. Dashboard Preview
 
-> **TODO (screenshots):** the images below are cropped from screenshots of the running dashboard. They only render on GitHub once the `docs/images/` folder is committed with these filenames. Re-capture them whenever the interface changes so the README never shows an outdated UI.
+The images below are screenshots of the dashboard stored in the repository's `images/` folder. Re-capture them when the interface changes.
 
 **Overview — KPI cards and peak-AQI hero**
 
@@ -111,7 +111,7 @@ flowchart LR
         D[("Processed dataset<br/>PM25_MASTER_CPCB_ERA5_2021_2025.parquet")]
         M["42 pretrained XGBoost models<br/>(JSON files, read-only)"]
         N["AeroCast_Forecasting.ipynb<br/>features, compatibility check,<br/>inference, AQI, trends"]
-        C[("evaluation/*.csv<br/>forecast, AQI, trends")]
+        C[("AeroCast_Dashboard/backend/evaluation/*.csv<br/>forecast, AQI, trends")]
         D --> N
         M --> N
         N --> C
@@ -131,7 +131,7 @@ flowchart LR
 1. **Historical processed dataset** (Parquet) — hourly CPCB observations plus ERA5-derived features.
 2. **Pretrained XGBoost models** — 42 JSON files, loaded read-only.
 3. **Python notebook** — builds model inputs, verifies compatibility, runs inference, derives AQI/trends and exports CSV.
-4. **CSV outputs** in `evaluation/`.
+4. **CSV outputs** in `AeroCast_Dashboard/backend/evaluation/`, the folder served by the dashboard API.
 5. **Node.js/Express backend** — reads those CSVs and exposes them as JSON.
 6. **Frontend** — requests the API and renders charts, tables, summaries and indicators.
 
@@ -143,8 +143,9 @@ flowchart LR
 
 | Role | Technologies | Evidence |
 |---|---|---|
-| Data processing and analysis | Python, pandas, NumPy, Parquet support (e.g. `pyarrow`) | Imported/used in the notebook; pandas needs a Parquet engine for `read_parquet` |
-| Machine learning | XGBoost (`XGBRegressor`, JSON model files); scikit-learn (`mean_absolute_error`, `mean_squared_error`, `r2_score`) | Notebook imports. scikit-learn is used **only for metrics** in the optional comparison |
+| Data processing and analysis | Python, pandas, NumPy, Parquet support (`pyarrow`) | Imported/used in the notebook and listed in `requirements.txt` |
+| Machine learning | XGBoost (`XGBRegressor`, JSON model files) | Notebook imports; inference only, no training |
+| Evaluation metrics | NumPy (MAE, RMSE, R² and persistence comparison) | `aerocast/core.py`; exercised by synthetic-data tests |
 | Visualisation in the notebook | matplotlib, seaborn | Notebook imports |
 | Backend | Node.js (≥ 18), Express `^4.21.2`, csv-parse `^5.6.0` | `AeroCast_Dashboard/backend/package.json` |
 | Frontend | HTML5, CSS3, vanilla JavaScript, Chart.js `4.4.7` (jsDelivr CDN) | `frontend/index.html` |
@@ -251,7 +252,7 @@ The notebook can compute, for all 42 models, MAE, RMSE and R², plus a **persist
 
 - origins: every 6th hour, all stations, from `HELD_OUT_START = "2025-01-01"` (UTC);
 - actual value: the same station's measurement *h* hours later;
-- output: `evaluation/aerocast_historical_inference_comparison.csv` (columns `model, pollutant, horizon, n_eval, MAE, RMSE, R2, persistence_MAE, MAE_gain_vs_persistence_%`).
+- output: `AeroCast_Dashboard/backend/evaluation/aerocast_historical_inference_comparison.csv` (columns `model, pollutant, horizon, n_eval, MAE, RMSE, R2, persistence_MAE, MAE_gain_vs_persistence_%`).
 
 Because the model files do not record their training period, this is reported as a **historical inference comparison**, not as a certified held-out test. It is a fair held-out test only if the supplied models were indeed trained on data before 2025 only.
 
@@ -263,7 +264,7 @@ Metric definitions: **MAE** = mean absolute error (same unit as the pollutant); 
 
 ```python
 import pandas as pd
-r = pd.read_csv("evaluation/aerocast_historical_inference_comparison.csv")
+r = pd.read_csv("AeroCast_Dashboard/backend/evaluation/aerocast_historical_inference_comparison.csv")
 print(r.pivot(index="pollutant", columns="horizon", values="R2").round(3).to_markdown())
 ```
 
@@ -277,7 +278,7 @@ No claim is made here that XGBoost outperforms any alternative model; no alterna
 
 ## 9. Forecast Output Files
 
-All three files are written by Section 18 of the notebook into `evaluation/`. Timestamps are UTC. Station identifiers are `Station ID` values from the dataset (e.g. `site_124`).
+All three files are written by Section 18 of the notebook into `AeroCast_Dashboard/backend/evaluation/`, the directory consumed by the server. Timestamps are UTC. Station identifiers are `Station ID` values from the dataset (e.g. `site_124`).
 
 | File | Content | Columns |
 |---|---|---|
@@ -290,9 +291,9 @@ All three files are written by Section 18 of the notebook into `evaluation/`. Ti
 - `Current` is the latest observation at the forecast origin; it is empty when that observation is missing, and the dashboard then shows **N/A**.
 - `Trend` compares the +1 h and +72 h forecasts: *Increasing*, *Decreasing* or *Approximately stable* (within ±5 %, configurable as `TREND_TOLERANCE_PCT`).
 
-**How the dashboard uses them.** The Express backend reads the CSV files on each API request and returns JSON ([Section 12](#12-api-documentation)). The frontend calls the API on load and on **Refresh Data**, then renders KPIs, charts, tables and the model inventory. **Refresh Data does not re-run the notebook or any model** — to see new forecasts, re-run the notebook first, then click Refresh.
+**How the dashboard uses them.** The notebook writes the CSV files to `AeroCast_Dashboard/backend/evaluation/`, which the Express backend reads on each API request and returns as JSON ([Section 12](#12-api-documentation)). The frontend calls the API on load and on **Refresh Data**, then renders KPIs, charts, tables and the model inventory. **Refresh Data does not re-run the notebook or any model** — to see new forecasts, re-run the notebook first, then click Refresh.
 
-The notebook also saves static figures to `evaluation/figures/`.
+The notebook also saves static figures to `AeroCast_Dashboard/backend/evaluation/figures/`.
 
 ---
 
@@ -352,10 +353,10 @@ The notebook and the dashboard label the AQI as *indicative* and record this in 
 
 | Needed for | Requirement |
 |---|---|
-| Dashboard only | [Node.js](https://nodejs.org) LTS (v18 or newer, includes npm), the three CSV files in `evaluation/`, internet access (Chart.js CDN) |
-| Regenerating forecasts (optional) | Python 3 (e.g. via Anaconda), Jupyter, `pandas numpy pyarrow xgboost scikit-learn matplotlib seaborn`, the Parquet dataset in `data/processed/` and the 42 model files in `models/` |
+| Dashboard only | [Node.js](https://nodejs.org) LTS (v18 or newer, includes npm), the three CSV files in `AeroCast_Dashboard/backend/evaluation/`, internet access (Chart.js CDN) |
+| Regenerating forecasts (optional) | Python 3.10+, Jupyter, `pandas numpy pyarrow xgboost matplotlib seaborn`, the Parquet dataset in `data/processed/` and the 42 model files in `models/` |
 
-No `requirements.txt` is currently provided. **TODO:** add one with pinned versions, including the XGBoost version used to save the models.
+The repository includes `requirements.txt` for notebook dependencies and `requirements-ci.txt` for the focused synthetic-data test suite. These are minimum-version ranges, not a lockfile. The XGBoost version used to save the external model files is unknown, so confirm compatibility with those files before running inference.
 
 ### A. Run the dashboard
 
@@ -376,21 +377,13 @@ Expected console output (paths will differ):
   -> http://localhost:3000
 
   Frontend   : ...\AeroCast_Dashboard\frontend
-  Evaluation : ...\AeroCast\evaluation
+  Evaluation : ...\AeroCast\AeroCast_Dashboard\backend\evaluation
     [found]    aerocast_forecast_results.csv
     [found]    aerocast_aqi_forecast.csv
     [found]    aerocast_trend_analysis.csv
 ```
 
-**Confirm the `Evaluation :` line points to the project-level `evaluation\` folder** (the one that contains the notebook's CSV exports), and that all three files say `[found]`.
-
-> **TODO (verify `server.js`):** the nested layout (`AeroCast_Dashboard/backend`) requires the path constants at the top of `server.js` to resolve the project-level `evaluation/` and the sibling `frontend/` folder. The original template computed one `ROOT_DIR` as the parent of `backend/`; with the nested layout that is `AeroCast_Dashboard/`, so the evaluation path must be adjusted. A working configuration looks like this — compare it with your edited file and correct this README if yours differs:
->
-> ```js
-> const PROJECT_ROOT   = path.resolve(__dirname, '..', '..');            // .../AeroCast
-> const EVALUATION_DIR = path.join(PROJECT_ROOT, 'evaluation');
-> const FRONTEND_DIR   = path.resolve(__dirname, '..', 'frontend');       // .../AeroCast_Dashboard/frontend
-> ```
+**Confirm the `Evaluation :` line points to `AeroCast_Dashboard\backend\evaluation\` and that all three files say `[found]`.**
 
 To use another port (default is `3000`, read from the `PORT` environment variable):
 
@@ -401,16 +394,31 @@ set PORT=3001 && npm start
 
 ### B. Regenerate the forecasts (optional)
 
-1. Open **Anaconda Prompt**, install the dependencies, and start Jupyter from the `notebooks` folder:
+1. From the project root, create an environment, install dependencies, and start Jupyter:
    ```cmd
-   cd /d "C:\path\to\AeroCast\notebooks"
-   pip install pandas numpy pyarrow xgboost scikit-learn matplotlib seaborn jupyter
+   cd /d "C:\path\to\AeroCast"
+   py -m venv .venv
+   .venv\Scripts\activate
+   python -m pip install -r requirements.txt
+   cd notebooks
    jupyter notebook
    ```
-2. Open `AeroCast_Forecasting.ipynb`. The notebook expects `../data/processed/`, `../models/` and `../evaluation/` relative to its own folder.
+2. Open `AeroCast_Forecasting.ipynb`. The notebook expects `../data/processed/` and `../models/` relative to its own folder.
 3. In Section 5 optionally set `STATION_ID` and `FORECAST_TIME` (both default to `None`: first valid station, latest valid hour).
 4. Choose **Kernel → Restart & Run All**. The run stops with an explanatory error if models are missing or incompatible.
-5. Section 18 overwrites the three CSV files in `evaluation/`. Then click **Refresh Data** in the dashboard.
+5. Section 18 overwrites the three CSV files in `AeroCast_Dashboard/backend/evaluation/`, the same folder read by the API. Then click **Refresh Data** in the dashboard.
+
+### Run the Python unit tests
+
+The tests use synthetic inputs and do not require the private/omitted dataset or model files:
+
+```cmd
+python -m pip install -r requirements-ci.txt
+python -m ruff check aerocast tests
+python -m pytest
+```
+
+GitHub Actions runs Ruff and this focused suite on pushes and pull requests. It does not execute the full notebook or validate external model provenance.
 
 ### Troubleshooting
 
@@ -420,7 +428,7 @@ set PORT=3001 && npm start
 | `npm install` fails or `Cannot find module 'express'` | Run `npm install` inside `AeroCast_Dashboard\backend` (the folder that contains `package.json`). |
 | Dashboard shows "AeroCast backend unavailable" | The server is not running. Start it with `npm start` and keep that terminal open. |
 | Dashboard loads but shows a "Data file missing" notice | A CSV is absent from the folder printed on the `Evaluation :` line. Run the notebook (Section 18) or copy the files there. |
-| Console shows `[MISSING]` for all CSVs although they exist | The evaluation path in `server.js` is wrong for the nested layout (see the TODO above). |
+| Console shows `[MISSING]` for all CSVs although they exist | Confirm the files are in `AeroCast_Dashboard\backend\evaluation`, the folder used by the current server configuration. |
 | `Port 3000 is already in use` (`EADDRINUSE`) | Use another port (`set PORT=3001 && npm start`), or find and stop the process: `netstat -ano \| findstr :3000` then `taskkill /PID <pid> /F`. |
 | Charts say "Chart.js could not be loaded" | Check internet access; the library is loaded from `cdn.jsdelivr.net`. |
 | Notebook stops at Section 7 or 8 | Fewer than 42 model files were found, or a model's expected features are not producible from the dataset. Read the printed table/message; do **not** retrain to "fix" it. |
@@ -563,7 +571,7 @@ The API reads exactly three hard-coded filenames; no request parameter is used t
 - **Training provenance is external.** The models were trained upstream; the training run is not reproduced or documented by the notebook, and the JSON files do not record their training period.
 - **Single city, five years of history**; behaviour outside that regime is unknown.
 - **Weather is reanalysis, not forecast.** The forecast uses weather features *at the forecast origin* (and their past values); it does not use forecast weather for the target hours.
-- **Local-use dashboard.** No authentication, tests or deployment configuration; not production-ready.
+- **Local-use dashboard.** No authentication or production deployment configuration; not production-ready. The Python helpers have focused unit tests, but the Express API and full notebook workflow are not automated-tested.
 
 ---
 
@@ -578,8 +586,8 @@ The API reads exactly three hard-coded filenames; no request parameter is used t
 - Automated forecast regeneration (for example a scheduled job or a small Python inference service behind the existing `dataProvider` layer in `server.js`).
 - Live or scheduled data ingestion.
 - Multi-station export and per-station AQI/trend files.
-- Automated tests (backend API, notebook smoke test) and continuous integration.
-- Data and model versioning (for example DVC or Git LFS) and a `requirements.txt`/environment file.
+- Backend API tests and a notebook smoke test.
+- Data and model versioning (for example DVC or Git LFS) and a locked Python environment.
 - Cloud deployment.
 
 ---
@@ -589,31 +597,28 @@ The API reads exactly three hard-coded filenames; no request parameter is used t
 ```
 AeroCast/
 ├── README.md
+├── aerocast/
+│   └── core.py                                           # tested helpers used by the notebook
+├── tests/
+│   └── test_core.py                                      # synthetic-data unit tests
+├── requirements.txt
+├── requirements-ci.txt
+├── .github/
+│   └── workflows/
+│       └── python-tests.yml
 ├── data/
 │   └── processed/
 │       └── PM25_MASTER_CPCB_ERA5_2021_2025.parquet     # may need to be obtained separately
 ├── models/                                              # 42 pretrained XGBoost JSON models (read-only)
-├── evaluation/
-│   ├── aerocast_forecast_results.csv                    # written by the notebook (Section 18)
-│   ├── aerocast_aqi_forecast.csv
-│   ├── aerocast_trend_analysis.csv
-│   ├── aerocast_historical_inference_comparison.csv     # only if Appendix A has been run
-│   └── figures/                                         # static PNG charts saved by the notebook
 ├── notebooks/
 │   └── AeroCast_Forecasting.ipynb
-├── docs/
-│   └── images/                                          # README screenshots
-│       ├── aerocast-overview.png
-│       ├── aerocast-forecast.png
-│       ├── aerocast-aqi.png
-│       ├── aerocast-pollutants.png
-│       └── aerocast-trends.png
+├── images/                                              # README screenshots
 └── AeroCast_Dashboard/
     ├── backend/
     │   ├── package.json
     │   ├── package-lock.json
     │   ├── server.js
-    │   └── README.md                                    # backend notes (see open items)
+    │   └── evaluation/                                  # checked-in API CSV exports and notebook outputs
     ├── frontend/
     │   ├── index.html
     │   ├── style.css
@@ -623,15 +628,16 @@ AeroCast/
     └── .gitignore
 ```
 
-The Express server serves only `AeroCast_Dashboard/frontend/`. `data/`, `models/`, `notebooks/` and `evaluation/` are not exposed over HTTP.
+The Express server serves only `AeroCast_Dashboard/frontend/`. `data/`, `models/`, `notebooks/` and the evaluation CSVs are not exposed over HTTP.
 
 ---
 
-## 16. Skills Demonstrated
+## 16. Project Capabilities
 
-**Personal implementation work in this repository**
+**Capabilities represented in the repository**
 
 - *Applied ML integration:* discovering and inspecting 42 pretrained models, verifying feature compatibility per model, running read-only inference, and guarding against future-data leakage.
+- *Testable Python engineering:* shared forecast, feature-compatibility and metric helpers with focused tests using synthetic data; GitHub Actions runs the test suite.
 - *Time-series feature handling:* station-wise lag/rolling/calendar recipes and checks that they use past information only.
 - *Environmental data analysis:* multi-pollutant forecasts, dominant-pollutant logic, trend classification, CPCB-style breakpoint AQI with explicit documentation of its limits.
 - *Forecast output processing:* structured CSV exports with a stable schema.
@@ -639,10 +645,10 @@ The Express server serves only `AeroCast_Dashboard/frontend/`. `data/`, `models/
 - *Frontend visualisation:* a responsive vanilla-JavaScript dashboard with Chart.js, loading/empty/error states and accessible interactions.
 - *Backend/frontend integration and documentation.*
 
-**Inherited from other contributors (not claimed as personal work)**
+**Upstream assets and inputs**
 
-- The 42 pretrained XGBoost models and the training that produced them.
-- The upstream CPCB + ERA5 data-preparation workflow that produced the processed Parquet dataset (**TODO:** confirm who produced it and credit them).
+- The 42 pretrained XGBoost models and their training were produced upstream; the training run is not included here.
+- The processed Parquet dataset was produced by an upstream CPCB + ERA5 data-preparation workflow; its contributor and detailed provenance remain unverified.
 
 ---
 
@@ -650,15 +656,15 @@ The Express server serves only `AeroCast_Dashboard/frontend/`. `data/`, `models/
 
 ### Author
 
-**[TODO: Your Name]** — B.Tech student, Information Technology
-GitHub: **[TODO: add your GitHub profile URL]**
+**@rounakghosh345123**
+GitHub: [github.com/rounakghosh345123](https://github.com/rounakghosh345123)
 
 ### Credits
 
 - **CPCB (Central Pollution Control Board, India)** — air-quality observations. **TODO:** confirm the exact source and terms of use of the compiled master dataset.
 - **ERA5 reanalysis** — Copernicus Climate Change Service (C3S) / ECMWF, accessed through the Climate Data Store (CDS). Hersbach, H. et al. (2023), *ERA5 hourly data on single levels from 1940 to present*, C3S CDS, DOI: 10.24381/cds.adbb2d47. **TODO:** verify the current licence wording and attribution statement on the CDS website before publishing.
 - **Pretrained XGBoost models and the upstream data/training workflow** — **[TODO: contributor name and link]**.
-- Open-source software: [XGBoost](https://xgboost.ai), [pandas](https://pandas.pydata.org), [NumPy](https://numpy.org), [scikit-learn](https://scikit-learn.org), [Express](https://expressjs.com), [csv-parse](https://csv.js.org/parse/), [Chart.js](https://www.chartjs.org).
+- Open-source software: [XGBoost](https://xgboost.ai), [pandas](https://pandas.pydata.org), [NumPy](https://numpy.org), [Express](https://expressjs.com), [csv-parse](https://csv.js.org/parse/), [Chart.js](https://www.chartjs.org).
 
 ### License
 
@@ -671,10 +677,6 @@ GitHub: **[TODO: add your GitHub profile URL]**
 - [ ] Choose and add a `LICENSE`; confirm redistribution rights for the dataset and models.
 - [ ] Confirm CPCB data provenance (source URL, terms) and ERA5 attribution wording.
 - [ ] Confirm the model provenance (author, training script/commit, training period, XGBoost version).
-- [ ] Confirm the final path logic in `AeroCast_Dashboard/backend/server.js` and update [Section 11](#11-local-installation-and-setup-windows) if it differs.
-- [ ] Commit `docs/images/` (or re-capture screenshots) and remove the screenshot TODO.
 - [ ] Run notebook Appendix A and fill the results table in [Section 8](#8-evaluation-and-performance).
 - [ ] Record the confirmed feature count and station/row counts printed by the notebook.
-- [ ] Add `requirements.txt` and decide how to host the large data/model files.
-- [ ] Update `AeroCast_Dashboard/backend/README.md` (it was written for a non-nested layout).
-- [ ] Add your name and GitHub URL in Section 17.
+- [ ] Decide how to host the large data/model files and verify redistribution rights.
