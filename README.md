@@ -1,943 +1,618 @@
-# AeroCast --- Multi-Pollutant Air Quality Forecasting & Analysis
+# AeroCast — Multi-Pollutant Air Quality Forecasting & Analysis
 
-AeroCast is an applied machine-learning project that forecasts **seven
-air pollutants at six horizons (+1 h to +72 h)** for a monitoring
-station in Delhi, using historical CPCB (Central Pollution Control
-Board) observations combined with ERA5 reanalysis weather features. A
-Jupyter notebook runs **42 pretrained XGBoost regression models** and
-exports forecast, AQI and trend tables as CSV files; a small
-Node.js/Express API serves those files to a responsive
-HTML/CSS/JavaScript dashboard.
+<p align="center">
+  <img src="images/aerocast-overview.png" alt="AeroCast Dashboard" width="100%">
+</p>
 
-> **Read this first.** AeroCast produces *model-based estimates* derived
-> from a historical dataset ending on 31 December 2025. They are not
-> measurements, not guaranteed future values, and not a substitute for
-> official air-quality bulletins. The dashboard displays **previously
-> exported** results; it does not run the Python pipeline or retrain
-> anything. The 42 models were **pretrained by another contributor**;
-> this repository's own work is the inference/integration notebook, the
-> AQI and trend analysis, the API and the dashboard.
+<p align="center">
+  <strong>Forecasting the air we breathe — one pollutant, one horizon at a time.</strong>
+</p>
 
-## Table of Contents
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.11+-blue?logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/Machine%20Learning-XGBoost-orange?logo=xgboost&logoColor=white" alt="XGBoost">
+  <img src="https://img.shields.io/badge/Data-CPCB%20%2B%20ERA5-green" alt="CPCB and ERA5">
+  <img src="https://img.shields.io/badge/Backend-Node.js%20%2B%20Express-brightgreen?logo=node.js&logoColor=white" alt="Node.js">
+  <img src="https://img.shields.io/badge/Frontend-HTML%20%7C%20CSS%20%7C%20JavaScript-yellow" alt="Frontend">
+</p>
 
-1.  [Overview](#1-overview)
-2.  [Key Features](#2-key-features)
-3.  [Dashboard Preview](#3-dashboard-preview)
-4.  [System Architecture](#4-system-architecture)
-5.  [Technology Stack](#5-technology-stack)
-6.  [Dataset and Features](#6-dataset-and-features)
-7.  [Machine Learning Methodology](#7-machine-learning-methodology)
-8.  [Evaluation and Performance](#8-evaluation-and-performance)
-9.  [Forecast Output Files](#9-forecast-output-files)
-10. [Indicative AQI Calculation and
-    Limitations](#10-indicative-aqi-calculation-and-limitations)
-11. [Local Installation and Setup
-    (Windows)](#11-local-installation-and-setup-windows)
-12. [API Documentation](#12-api-documentation)
-13. [Project Limitations](#13-project-limitations)
-14. [Future Improvements](#14-future-improvements)
-15. [Project Structure](#15-project-structure)
-16. [Skills Demonstrated](#16-skills-demonstrated)
-17. [Author, Credits and License](#17-author-credits-and-license)
-18. [Project Status and Reproducibility
-    Notes](#18-project-status-and-reproducibility-notes)
+<p align="center">
+  <a href="https://aerocast-l6mz.onrender.com/"><strong>Live Dashboard</strong></a>
+</p>
 
-## 1. Overview
+---
 
-**The problem.** Air quality changes with emissions, weather and time of
-day. Knowing only the current concentration of one pollutant is rarely
-enough to anticipate how a day or a weekend will unfold. Different
-pollutants also behave differently: particulate matter (PM2.5, PM10) is
-strongly shaped by atmospheric mixing and wind, while ozone (O3) is
-formed photochemically and follows a very different daily cycle.
-Forecasting several pollutants at several lead times therefore gives a
-fuller picture than a single number.
+## Overview
 
-**What AeroCast does.**
+**AeroCast** is an applied machine-learning project for multi-pollutant air-quality forecasting and analysis. It generates forecasts for **seven major air pollutants across six prediction horizons**, combining historical Central Pollution Control Board (CPCB) observations with ERA5 reanalysis weather features.
 
--   Loads a processed Parquet dataset of hourly CPCB observations and
-    ERA5-derived features.
--   Loads **42 pretrained XGBoost models** --- one per pollutant ×
-    horizon (7 × 6) --- and checks that the dataset can supply exactly
-    the features each model expects.
--   Generates 42 concentration forecasts from a chosen station and
-    forecast origin, then derives an **indicative AQI**, the **dominant
-    pollutant** at each horizon and a **trend** for each pollutant.
--   Exports the results as CSV and visualises them in a dashboard served
-    by Node.js/Express.
+The forecasting workflow uses **42 pretrained XGBoost regression models**, corresponding to seven pollutants and six forecast horizons. A Python inference notebook loads these models, validates their expected features, generates forecasts, and derives additional air-quality indicators and pollutant trends.
 
-**Pollutants:** PM2.5, PM10, NO2, SO2, CO, O3 (ozone), NH3.\
-**Horizons:** +1 h, +6 h, +12 h, +24 h, +48 h, +72 h.
+A Node.js/Express backend serves the exported forecast data through a REST API, while a responsive web dashboard presents the results through interactive charts, tables and analytical summaries.
 
-## 2. Key Features
+<details>
+<summary><strong>Important: Understanding what AeroCast actually does</strong></summary>
 
-Only features that exist in the current code are listed.
+AeroCast produces model-based estimates from a historical dataset ending on **31 December 2025**. Its forecasts are not direct measurements, guaranteed future values, or substitutes for official air-quality bulletins.
 
-**Forecasting workflow (notebook)** - Seven pollutants × six horizons =
-42 forecasts per run, from independent pretrained XGBoost regressors. -
-Automatic model discovery from filenames, a model inventory (objective,
-tree count, feature count, stored feature names) and a per-model
-**feature compatibility check** that stops the run on any mismatch. -
-Station and forecast-origin selection (`STATION_ID`, `FORECAST_TIME`). -
-A check that the forecast-origin features contain no information from
-after the origin. - Indicative CPCB-style AQI per horizon, dominant
-pollutant per horizon, and a +1 h → +72 h trend per pollutant. -
-Optional historical inference comparison (MAE, RMSE, R², persistence
-baseline) --- see [Section 8](#8-evaluation-and-performance).
+The dashboard displays previously exported forecast results. It does not execute the Python forecasting pipeline, load the XGBoost models, or retrain anything.
 
-**Backend** - CSV-backed Node.js/Express REST API (`/api/health`,
-`/api/forecast`, `/api/aqi`, `/api/trends`, `/api/summary`,
-`/api/stations`). - CSV files are re-read on every request; clear JSON
-errors for missing, malformed or mismatched files. - Only the
-`frontend/` folder is served as static content.
+The 42 pretrained models and the upstream CPCB–ERA5 data-preparation workflow were supplied by other contributors. This repository focuses on their integration and inference, forecast analysis, AQI and trend calculations, API development, and dashboard implementation.
 
-**Dashboard (HTML, CSS, vanilla JavaScript, Chart.js)** - Six views:
-Overview, Forecast, Pollutants, AQI Analysis, Trends, Models. - KPI
-cards, a peak-AQI hero card with a per-horizon AQI strip, and AQI bars
-coloured by category. - Interactive forecast line chart (latest
-observation followed by the six forecast points) with pollutant toggles;
-selecting several pollutants switches to an index view because the units
-differ. - Seven pollutant cards, a sortable forecast table and a
-per-pollutant detail dialog. - Trend table and percentage-change bar
-chart; model inventory page (a tick means the model produced a forecast
-in the latest export). - Station dropdown populated from the exported
-results (a single station in the current export). - Responsive layout,
-skeleton loading states, and explicit empty/error states (including
-"AeroCast backend unavailable").
+</details>
 
-*Note on "historical" charts:* the dashboard chart shows the **latest
-observation plus the forecasts**, not a multi-day observed history. The
-notebook additionally saves static figures that include the preceding 72
-hours of observations (`evaluation/figures/`).
+## Key Highlights
 
-## 3. Dashboard Preview
+<details>
+<summary><strong>Forecasting across seven pollutants</strong></summary>
 
-The screenshots below show the dashboard interface and are stored in the
-repository's `images/` folder.
+- PM2.5
+- PM10
+- NO2
+- SO2
+- CO
+- O3
+- NH3
 
-**Overview --- KPI cards and peak-AQI hero**
+</details>
 
-![AeroCast overview: forecast AQI, dominant pollutant, forecast horizon,
-model count and per-horizon AQI strip](images/aerocast-overview.png)
+<details>
+<summary><strong>Six independent forecast horizons</strong></summary>
 
-**72-hour pollutant forecast** (PM2.5 shown; dashed segment connects the
-latest observation to the first forecast)
+| Horizon | Prediction |
+|---|---|
+| +1 hour | Near-term |
+| +6 hours | Short-term |
+| +12 hours | Short-term |
+| +24 hours | Daily |
+| +48 hours | Extended |
+| +72 hours | Extended |
 
-![AeroCast 72-hour PM2.5 forecast line chart with pollutant
-selector](images/aerocast-forecast.png)
+</details>
 
-**Indicative forecast AQI by horizon**
+| Capability | Implementation |
+|---|---|
+| Forecast models | 42 pretrained XGBoost regressors |
+| Input data | CPCB observations + ERA5 weather features |
+| Dataset | 657,360 rows, 15 monitoring stations |
+| Forecast outputs | 7 pollutants × 6 horizons |
+| AQI analysis | Indicative CPCB-breakpoint-based calculation |
+| Trend analysis | Pollutant-wise forecast comparison |
+| Backend | Node.js + Express REST API |
+| Dashboard | HTML, CSS, JavaScript and Chart.js |
 
-![AeroCast bar chart of indicative forecast AQI at +1h, +6h, +12h, +24h,
-+48h and +72h](images/aerocast-aqi.png)
+## Dashboard Preview
 
-**Pollutant cards and forecast table**
+AeroCast provides six dashboard views designed to make multi-pollutant forecasting easier to explore.
 
-![AeroCast pollutant cards and sortable forecast table for seven
-pollutants](images/aerocast-pollutants.png)
+### 1. Overview
 
-**Trend analysis**
+The main dashboard presents the forecast summary, peak indicative AQI, dominant pollutant, forecast horizon and model availability.
 
-![AeroCast trend table and percentage-change bar chart for each
-pollutant](images/aerocast-trends.png)
+![AeroCast Overview](images/aerocast-overview.png)
 
-The screenshots show one exported run: station `site_124`, forecast
-origin **31 Dec 2025, 23:00 UTC**.
+### 2. Forecast Analysis
 
-## 4. System Architecture
+Explore the 72-hour forecast trajectory for individual pollutants. The chart connects the latest available observation to the forecast points.
 
-``` mermaid
-flowchart LR
-    subgraph OFFLINE["Offline - Python / Jupyter (run manually)"]
-        D[("Processed dataset<br/>PM25_MASTER_CPCB_ERA5_2021_2025.parquet")]
-        M["42 pretrained XGBoost models<br/>(JSON files, read-only)"]
-        N["AeroCast_Forecasting.ipynb<br/>features, compatibility check,<br/>inference, AQI, trends"]
-        C[("evaluation/*.csv<br/>forecast, AQI, trends")]
-        D --> N
-        M --> N
-        N --> C
-    end
-    subgraph SERVE["Serving - Node.js + Express"]
-        B["server.js<br/>reads three CSV files"]
-        A["REST API /api/*"]
-        B --> A
-    end
-    subgraph UI["Browser"]
-        F["HTML + CSS + JavaScript + Chart.js<br/>KPIs, charts, tables, indicators"]
-    end
-    C -- "copied to backend/evaluation/" --> B
-    A -- "JSON over HTTP" --> F
+![AeroCast Forecast](images/aerocast-forecast.png)
+
+### 3. AQI Analysis
+
+Visualise the indicative AQI at each forecast horizon, including category classification and dominant pollutant.
+
+![AeroCast AQI](images/aerocast-aqi.png)
+
+### 4. Pollutant Analysis
+
+Inspect the predicted concentrations of all seven pollutants through individual cards and a sortable forecast table.
+
+![AeroCast Pollutants](images/aerocast-pollutants.png)
+
+### 5. Trend Analysis
+
+Understand the projected direction of each pollutant between the +1-hour and +72-hour forecasts.
+
+![AeroCast Trends](images/aerocast-trends.png)
+
+*The screenshots represent one exported forecast run for station `site_124`, originating on 31 December 2025 at 23:00 UTC.*
+
+## System Architecture
+
+AeroCast follows an offline forecasting and online presentation architecture. Python handles model inference and analytical processing, while Node.js/Express serves the generated outputs to the browser.
+
+```mermaid
+flowchart TD
+    A["CPCB Historical Observations"] --> C["Processed Parquet Dataset"]
+    B["ERA5 Reanalysis Weather Data"] --> C
+
+    C --> D["Python Forecasting Notebook"]
+    E["42 Pretrained XGBoost Models"] --> D
+
+    D --> F["Feature Compatibility Checks"]
+    F --> G["42 Independent Forecasts"]
+
+    G --> H["AQI and Dominant Pollutant Analysis"]
+    G --> I["Pollutant Trend Analysis"]
+
+    H --> J["Forecast CSV Exports"]
+    I --> J
+
+    J --> K["Node.js / Express API"]
+    K --> L["Responsive Web Dashboard"]
+
+    L --> M["Charts, KPIs, Tables and Indicators"]
 ```
 
-1.  **Historical processed dataset** (Parquet) --- hourly CPCB
-    observations plus ERA5-derived features.
-2.  **Pretrained XGBoost models** --- 42 JSON files, loaded read-only.
-3.  **Python notebook** --- builds model inputs, verifies compatibility,
-    runs inference, derives AQI/trends and exports CSV.
-4.  **CSV outputs** in the project-level `evaluation/` folder.
-5.  **Node.js/Express backend** --- reads the three dashboard CSV copies
-    from `AeroCast_Dashboard/backend/evaluation/` and exposes them as
-    JSON.
-6.  **Frontend** --- requests the API and renders charts, tables,
-    summaries and indicators.
-
-**What the dashboard does *not* do:** it does not execute Python, does
-not load the model JSON files, does not retrain or re-run inference, and
-contains no machine-learning code. **Refresh Data** simply re-reads the
-CSV files through the API.
-
-## 5. Technology Stack
-
-  ---------------------------------------------------------------------------------------------
-  Role                    Technologies              Evidence
-  ----------------------- ------------------------- -------------------------------------------
-  Data processing and     Python, pandas, NumPy,    Notebook imports/usage; pandas needs a
-  analysis                Parquet support           Parquet engine for `read_parquet`
-                          (e.g. `pyarrow`)          
-
-  Machine learning        XGBoost (`XGBRegressor`,  Notebook imports; scikit-learn is used for
-                          JSON model files);        metrics in the optional comparison
-                          scikit-learn              
-                          (`mean_absolute_error`,   
-                          `mean_squared_error`,     
-                          `r2_score`)               
-
-  Visualisation in the    matplotlib, seaborn       Notebook imports
-  notebook                                          
-
-  Backend                 Node.js (≥ 18), Express   `AeroCast_Dashboard/backend/package.json`
-                          `^4.21.2`, csv-parse      
-                          `^5.6.0`                  
-
-  Frontend                HTML5, CSS3, vanilla      `frontend/index.html`
-                          JavaScript, Chart.js      
-                          `4.4.7` (jsDelivr CDN)    
-
-  Data storage            Parquet (processed        Project layout
-                          dataset), JSON (models),  
-                          CSV (forecast outputs)    
-
-  Original data           `cdsapi` (Copernicus      Used in upstream data preparation, not
-  acquisition (upstream)  Climate Data Store        needed to run AeroCast
-                          client)                   
-  ---------------------------------------------------------------------------------------------
-
-The dashboard needs internet access once per page load to fetch Chart.js
-from the CDN.
-
-## 6. Dataset and Features
-
-### Dataset summary
-
-  ----------------------------------------------------------------------------------------------------------
-  Item                    Value                                                      Notes
-  ----------------------- ---------------------------------------------------------- -----------------------
-  Processed file          `data/processed/PM25_MASTER_CPCB_ERA5_2021_2025.parquet`   Local project asset;
-                                                                                     not committed to GitHub
-
-  Period                  2021--2025, hourly, timestamps handled as UTC              The notebook reports
-                                                                                     the exact range when
-                                                                                     run
-
-  Region / stations       Delhi; 15 stations; 657,360 rows                           Dataset dimensions
-                                                                                     recorded in the
-                                                                                     upstream workflow
-
-  Observation source      CPCB hourly air-quality observations, compiled upstream as Original download URL
-                          `MASTER_CPCB_DELHI_2021_2025.csv`                          and compiled dataset
-                                                                                     redistribution terms
-                                                                                     are not recorded in
-                                                                                     this repository
-
-  Weather source          ERA5 reanalysis, single levels, via the Copernicus Climate Recorded in upstream
-                          Data Store (CDS) API; hourly; Delhi-area bounding box      extraction code
-                          28.45--28.90 °N, 76.95--77.40 °E                           
-
-  ERA5 variables          Boundary-layer height, 2 m temperature, 2 m dew-point      Recorded in upstream
-  requested               temperature, 10 m u-wind, 10 m v-wind                      extraction code
-
-  Station-to-ERA5         Not fully documented in the supplied project files         Exact matching,
-  matching and cleaning                                                              missing-value and
-                                                                                     cleaning rules are not
-                                                                                     specified here
-  ----------------------------------------------------------------------------------------------------------
-
-### Columns the project relies on
-
--   Identifiers: `Timestamp`, `Station ID`, `Station Name`.
--   Target pollutants: `PM2.5 (µg/m³)`, `PM10 (µg/m³)`, `NO2 (µg/m³)`,
-    `SO2 (µg/m³)`, `CO (mg/m³)`, `Ozone (µg/m³)`, `NH3 (µg/m³)`.
--   CPCB meteorology columns referenced upstream: air temperature (AT),
-    relative humidity (RH), wind speed (WS), rainfall (RF), solar
-    radiation (SR), barometric pressure (BP).
-
-### Model input features
-
-The model inputs are the dataset's numeric columns, excluding
-identifiers, AQI columns and target columns, as defined in the upstream
-training script. The feature families found in upstream feature
-engineering include:
-
--   Current CPCB pollutant and meteorological observations.
--   ERA5 base variables and derived quantities (wind speed and
-    direction, temperatures in °C, dew-point spread).
--   ERA5 lag features at 1, 3, 6, 12 and 24 h and rolling mean /
-    standard-deviation features over 3, 6, 12 and 24 h, plus ERA5 change
-    features --- computed station-wise from past values only.
--   Pollutant × meteorology interaction features (e.g. PM2.5 ×
-    boundary-layer height).
--   Calendar features (hour, month, day of year, with cyclical
-    encodings).
-
-The exact feature count is not stated here because the notebook reads
-each model's feature names from its JSON file and verifies them against
-the dataset at run time. Every model is checked individually before
-inference.
-
-### Data and model availability
-
-The Parquet dataset and the 42 model files are excluded from this GitHub
-repository. They are not currently published as release assets or Git
-LFS objects. To rerun the notebook, obtain the dataset and model files
-from their respective providers and place them at the paths shown in
-[Section 15](#15-project-structure). Redistribution rights must be
-confirmed with the original data and model providers.
-
-### Data limitations
-
--   Coverage is a single city, 15 stations and five years; results may
-    not transfer to other cities or to future years with different
-    emission or weather regimes.
--   Sensor observations contain gaps and outliers; the handling of
-    missing values upstream is not documented here.
--   ERA5 is a gridded reanalysis, not an on-site measurement, so
-    station-level weather is approximate.
-
-## 7. Machine Learning Methodology
-
-### Model setup
-
--   **One model per (pollutant, horizon)** → 7 × 6 = **42 independent
-    XGBoost regressors** (`reg:squarederror`).
--   **Target:** the pollutant concentration at *t + h* hours for the
-    same station (h ∈ {1, 6, 12, 24, 48, 72}).
--   **Input:** the feature vector at the forecast origin *t*. All 42
-    models receive the same origin feature vector and their outputs are
-    independent; no forecast is fed into another model.
--   Negative predictions are clipped to 0 (concentrations cannot be
-    negative).
-
-### What this repository's notebook does (`notebooks/AeroCast_Forecasting.ipynb`)
-
-  -----------------------------------------------------------------------
-  Section                             Purpose
-  ----------------------------------- -----------------------------------
-  3--5                                Load the Parquet file, validate it
-                                      (duplicates, hourly continuity),
-                                      choose station and forecast origin
-
-  6                                   Define the expected input table and
-                                      re-compute sample engineered
-                                      columns (lags, rolling statistics,
-                                      calendar, interactions) to confirm
-                                      they are station-wise and past-only
-
-  7                                   Scan `models/` recursively, map
-                                      filenames to `POLLUTANT_<h>h`, and
-                                      read each model's objective, tree
-                                      count, feature count and stored
-                                      feature names. Stops if fewer than
-                                      42 models are found
-
-  8                                   Compatibility table (PASS/FAIL per
-                                      model). Stops on any FAIL --- no
-                                      predictions are made for
-                                      incompatible models
-
-  9--11                               Load models read-only
-                                      (`load_model`, no `fit`), run the
-                                      no-future-data guard, generate and
-                                      tabulate 42 forecasts
-
-  12--17                              Charts, AQI, dominant pollutant,
-                                      trends, summary
-
-  18                                  Export the three CSV files and
-                                      check that the model files were not
-                                      modified
-
-  Appendix A                          Optional historical inference
-                                      comparison (see Section 8)
-  -----------------------------------------------------------------------
-
-The notebook never retrains, fine-tunes or overwrites a model. `models/`
-is treated as read-only.
-
-### Training provenance
-
-The 42 models were produced upstream by another contributor; the
-contributor's identity and source commit are not recorded in this
-repository. The reference training script (not part of the AeroCast
-notebook) shows:
-
--   A chronological split: 2021--2023 training, 2024 validation, 2025
-    test.
--   XGBoost settings of 800 trees, learning rate 0.05, max depth 8,
-    subsample 0.8, column subsample 0.8, `hist` tree method, seed 42.
-
-These settings are taken from the reference script's source. The JSON
-model files themselves do not record a training period, so it cannot be
-proven from the files alone that the supplied models were produced by
-exactly that script. The AeroCast notebook demonstrates **model
-integration and inference**; it does **not** document or reproduce the
-original training run.
-
-## 8. Evaluation and Performance
-
-**No verified model-performance metrics are published in this
-repository.**
-
-The reference training script defines a validation year (2024) and a
-test year (2025), but the supplied project files do not include stored
-MAE, RMSE or R² results. The forecast CSVs contain predictions, not
-ground-truth comparisons, so they cannot establish accuracy.
-
-### Historical inference comparison available in the notebook
-
-The notebook includes an optional historical inference comparison that
-can calculate MAE, RMSE and R² for all 42 models and compare them with a
-persistence baseline (the future value equals the current value).
-
--   Evaluation origins: every 6th hour, all stations, from
-    `HELD_OUT_START = "2025-01-01"` (UTC).
--   Actual value: the same station's measurement at *t + h*.
--   Output: `evaluation/aerocast_historical_inference_comparison.csv`.
--   The output includes `model`, `pollutant`, `horizon`, `n_eval`,
-    `MAE`, `RMSE`, `R2`, `persistence_MAE` and
-    `MAE_gain_vs_persistence_%`.
-
-Because the supplied model files do not record their training period,
-this should be described as a **historical inference comparison**, not a
-certified held-out test. It represents a valid held-out evaluation only
-if the models were trained exclusively on data before 2025.
-
-Metric definitions: **MAE** is mean absolute error, **RMSE** is root
-mean squared error, and **R²** is the coefficient of determination. MAE
-and RMSE retain each pollutant's concentration unit and therefore should
-not be compared directly across pollutants.
-
-No claim is made that XGBoost outperforms another algorithm; this
-repository does not contain a verified comparative benchmark.
-
-## 9. Forecast Output Files
-
-The notebook writes the three files into the project-level `evaluation/`
-folder. For the dashboard, these files are copied into
-`AeroCast_Dashboard/backend/evaluation/`. Timestamps are UTC. Station
-identifiers are `Station ID` values from the dataset (e.g. `site_124`).
-
-  --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-  File                              Content                 Columns
-  --------------------------------- ----------------------- ----------------------------------------------------------------------------------------------------------------
-  `aerocast_forecast_results.csv`   42 rows: one forecast   `Station_ID, Station_Name, Pollutant, Horizon, Forecast_Origin, Forecast_Time, Predicted_Concentration, Unit`
-                                    per pollutant × horizon 
-
-  `aerocast_aqi_forecast.csv`       6 rows: indicative AQI  `Horizon, Forecast_Time, AQI, Category, Dominant_Pollutant, Basis`
-                                    per horizon             
-
-  `aerocast_trend_analysis.csv`     7 rows: one per         `Pollutant, Unit, Current, +1h, +72h, Change, Change_Percentage, Trend, Change_vs_Current_%, Trend_vs_Current`
-                                    pollutant               
-  --------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-
--   `Pollutant` uses the display names
-    `PM2.5, PM10, NO2, SO2, CO, O3, NH3`. `Horizon` is hours (forecast
-    file) or a label such as `+24h` (AQI file).
--   `Unit` is `µg/m³` for all pollutants except CO (`mg/m³`).
--   `Current` is the latest observation at the forecast origin; it is
-    empty when that observation is missing, and the dashboard then shows
-    **N/A**.
--   `Trend` compares the +1 h and +72 h forecasts: *Increasing*,
-    *Decreasing* or *Approximately stable* (within ±5 %, configurable as
-    `TREND_TOLERANCE_PCT`).
-
-**How the dashboard uses them.** The Express backend reads the CSV files
-on each API request and returns JSON ([Section
-12](#12-api-documentation)). The frontend calls the API on load and on
-**Refresh Data**, then renders KPIs, charts, tables and the model
-inventory. **Refresh Data does not re-run the notebook or any model**
---- to see new forecasts, re-run the notebook, copy the updated CSVs
-into the backend's `evaluation/` folder, then refresh the dashboard.
-
-The notebook also saves static figures to `evaluation/figures/`.
-
-## 10. Indicative AQI Calculation and Limitations
-
-**The AQI shown in AeroCast is indicative, not an official CPCB AQI.**
-It must not be used for regulatory purposes, compliance reporting or
-public-health decisions.
-
-### Concentration versus index
-
-A pollutant forecast is a **concentration** (µg/m³; CO in mg/m³). An AQI
-is a dimensionless **index (0--500)** obtained by mapping each
-pollutant's concentration to a *sub-index* using breakpoint tables; the
-AQI is the **highest sub-index**, and the pollutant producing it is the
-**dominant pollutant**.
-
-### What the code implements
-
-For each pollutant, with the breakpoint band `[BP_lo, BP_hi]` containing
-concentration `C` and index range `[I_lo, I_hi]`:
-
-``` text
-sub-index = (I_hi − I_lo) / (BP_hi − BP_lo) × (C − BP_lo) + I_lo
-AQI       = max(sub-index over pollutants)
-```
-
-Breakpoints used (concentration bands per CPCB category; transcribed in
-the notebook, Section 13):
-
-  --------------------------------------------------------------------------------------------
-  Pollutant   CPCB        Good     Satisfactory   Moderate   Poor        Very Poor    Severe
-  (unit)      averaging                                                               
-              period                                                                  
-  ----------- ----------- -------- -------------- ---------- ----------- ------------ --------
-  PM2.5       24 h        0--30    31--60         61--90     91--120     121--250     251+
-  (µg/m³)     average                                                                 
-
-  PM10        24 h        0--50    51--100        101--250   251--350    351--430     431+
-  (µg/m³)     average                                                                 
-
-  NO2 (µg/m³) 24 h        0--40    41--80         81--180    181--280    281--400     401+
-              average                                                                 
-
-  SO2 (µg/m³) 24 h        0--40    41--80         81--380    381--800    801--1600    1601+
-              average                                                                 
-
-  CO (mg/m³)  8 h max     0--1.0   1.1--2.0       2.1--10    10.1--17    17.1--34     34.1+
-              moving                                                                  
-              average                                                                 
-
-  O3 (µg/m³)  8 h max     0--50    51--100        101--168   169--208    209--748     749+
-              moving                                                                  
-              average                                                                 
-
-  NH3 (µg/m³) 24 h        0--200   201--400       401--800   801--1200   1201--1800   1801+
-              average                                                                 
-  --------------------------------------------------------------------------------------------
-
-Category index ranges: Good 0--50, Satisfactory 51--100, Moderately
-Polluted 101--200, Poor 201--300, Very Poor 301--400, Severe 401--500.
-
-Additional rules in the implementation:
-
--   An AQI is produced only if **at least 3 pollutants** have a
-    sub-index and **one of them is PM2.5 or PM10**; otherwise it is
-    reported as *Insufficient data*.
--   A concentration falling in the small gap between two bands
-    (e.g. 30--31 µg/m³) takes the lower edge of the next band.
--   CPCB leaves the top (*Severe*) band open-ended. **AeroCast's own
-    assumption:** the open band is scaled with the width of the band
-    below it and the sub-index is **capped at 500**.
--   The dashboard's headline AQI is the **peak across the six
-    horizons**; every horizon is also shown.
-
-**Worked example** (from the run shown in the screenshots): a PM2.5
-forecast of 301.5 µg/m³ falls in the open "Severe" band, giving 401 + 99
-× (301.5 − 251) / 129 ≈ **440**; 259.3 µg/m³ gives ≈ **407**.
-
-### Why it is only indicative
-
--   **Averaging periods.** Official CPCB AQI uses 24-hour averages
-    (PM2.5, PM10, NO2, SO2, NH3) and 8-hour maximum moving averages (CO,
-    O3). The models forecast the concentration at **one specific hour**,
-    and six sparse horizons cannot be converted into 24 h or 8 h
-    averages without inventing values. An hourly concentration is
-    therefore **not** equivalent to the official averaged input.
--   **Open-ended top band.** Values above \~400 depend on the
-    extrapolation assumption described above and are not comparable with
-    official bulletins.
--   **No regulatory validation.** Nothing here has been validated
-    against official AQI publications.
-
-The notebook and the dashboard label the AQI as *indicative* and record
-this in the `Basis` column of `aerocast_aqi_forecast.csv`.
-
-## 11. Local Installation and Setup (Windows)
+### Architecture workflow
+
+1. **Data layer:** A processed Parquet dataset combines historical CPCB observations and ERA5-derived weather features.
+2. **Model layer:** Forty-two pretrained XGBoost regressors are loaded in read-only mode.
+3. **Feature validation:** Each model's expected feature names are checked against the available dataset columns.
+4. **Inference:** The notebook generates seven pollutant forecasts at six independent horizons.
+5. **Analytical layer:** Forecasts are used to calculate indicative AQI, dominant pollutants and trends.
+6. **Export layer:** Results are written to three structured CSV files.
+7. **Backend:** Express reads the exported files and exposes them through REST endpoints.
+8. **Frontend:** The dashboard consumes the API and presents the forecast results.
+
+**Architecture distinction:** The dashboard is a presentation layer. It does not execute Python, access the model files, or automatically regenerate forecasts. Refreshing the dashboard simply reloads the exported CSV data.
+
+## Dataset and Data Sources
+
+### Dataset Overview
+
+| Attribute | Details |
+|---|---|
+| Geographic coverage | Delhi, India |
+| Monitoring stations | 15 |
+| Total observations | 657,360 |
+| Historical period | 2021–2025 |
+| Temporal resolution | Hourly |
+| Primary data source | CPCB |
+| Weather data source | ERA5 |
+| Processed format | Parquet |
+| Dataset filename | `PM25_MASTER_CPCB_ERA5_2021_2025.parquet` |
+
+### CPCB — Air Quality Observations
+
+Historical hourly pollutant concentrations and meteorological observations are sourced from the Central Pollution Control Board.
+
+The project uses seven pollutant variables:
+
+| Pollutant | Measurement Unit |
+|---|---|
+| PM2.5 | µg/m³ |
+| PM10 | µg/m³ |
+| NO2 | µg/m³ |
+| SO2 | µg/m³ |
+| CO | mg/m³ |
+| O3 | µg/m³ |
+| NH3 | µg/m³ |
+
+The dataset also contains station identifiers, timestamps and meteorological observations such as air temperature, relative humidity, wind speed, rainfall, solar radiation and barometric pressure.
+
+### ERA5 — Weather Reanalysis
+
+ERA5 weather features are obtained through the Copernicus Climate Data Store.
+
+The weather variables include:
+
+- Boundary-layer height.
+- 2-metre temperature.
+- 2-metre dew-point temperature.
+- 10-metre U-wind component.
+- 10-metre V-wind component.
+
+Additional derived features include wind speed, wind direction, temperature conversions and dew-point spread.
+
+### Engineered Features
+
+The forecasting workflow uses several families of engineered features:
+
+| Feature Family | Examples |
+|---|---|
+| Historical observations | Pollutant and meteorological measurements |
+| Weather variables | ERA5 base variables and derived quantities |
+| Lag features | 1, 3, 6, 12 and 24-hour lags |
+| Rolling statistics | 3, 6, 12 and 24-hour means and standard deviations |
+| Change features | Historical weather-variable changes |
+| Interaction features | Pollutant × boundary-layer height |
+| Calendar features | Hour, month, day of year and cyclical encodings |
+
+Lag and rolling features are computed station-wise using historical information.
+
+**Data availability:** The processed Parquet dataset and 42 pretrained model files are not included in the GitHub repository. They must be obtained separately to reproduce the forecasting workflow.
+
+## Machine Learning Methodology
+
+### Model Configuration
+
+AeroCast uses an independent-model architecture.
+
+Instead of training one multi-output model, the forecasting system uses one XGBoost regressor for each pollutant and prediction horizon.
+
+\[
+7\ \text{pollutants} \times 6\ \text{horizons}
+= 42\ \text{models}
+\]
+
+Each model predicts the concentration of one pollutant at a specific future horizon.
+
+| Parameter | Configuration |
+|---|---|
+| Algorithm | XGBoost Regression |
+| Objective | `reg:squarederror` |
+| Number of models | 42 |
+| Pollutants | 7 |
+| Forecast horizons | 6 |
+| Prediction target | Concentration at \(t+h\) |
+| Input | Feature vector at forecast origin \(t\) |
+| Negative predictions | Clipped to zero |
+
+### Forecasting Workflow
+
+The notebook performs the following operations:
+
+1. Loads the processed Parquet dataset.
+2. Validates timestamps, station identifiers and hourly continuity.
+3. Selects a station and forecast origin.
+4. Recomputes and checks selected engineered features.
+5. Discovers the model files recursively.
+6. Inspects each model's objective, tree count, feature count and expected feature names.
+7. Checks compatibility between model inputs and the dataset.
+8. Stops execution if any expected model feature is unavailable.
+9. Loads the models without retraining or modifying them.
+10. Generates the 42 forecasts.
+11. Calculates AQI, dominant pollutants and trend indicators.
+12. Exports the final CSV outputs.
+
+### Model Compatibility Validation
+
+A key part of the implementation is the model-feature compatibility check.
+
+Every pretrained model stores its expected feature names. The notebook compares those names with the feature columns produced by the forecasting workflow.
+
+This prevents inference from silently proceeding with missing or mismatched model inputs.
+
+### Training Provenance
+
+The 42 pretrained models were supplied by an external contributor.
+
+A reference training script describes the following configuration:
+
+| Parameter | Reference Configuration |
+|---|---|
+| Training period | 2021–2023 |
+| Validation period | 2024 |
+| Test period | 2025 |
+| Estimator | XGBoost |
+| Number of trees | 800 |
+| Learning rate | 0.05 |
+| Maximum depth | 8 |
+| Subsample | 0.8 |
+| Column subsample | 0.8 |
+| Tree method | `hist` |
+| Random seed | 42 |
+
+These settings are documented from the reference script. The supplied JSON model files do not independently establish their complete training history.
+
+**This repository demonstrates model integration and inference, not a reproduced or independently verified training run.**
+
+## Forecast Outputs and Analytical Processing
+
+Each execution produces three structured CSV files.
+
+| Output File | Records | Purpose |
+|---|---:|---|
+| `aerocast_forecast_results.csv` | 42 | Seven pollutants across six horizons |
+| `aerocast_aqi_forecast.csv` | 6 | Indicative AQI at each horizon |
+| `aerocast_trend_analysis.csv` | 7 | Forecast trend for each pollutant |
+
+### Forecast Results
+
+Contains the station, pollutant, horizon, forecast origin, forecast time, predicted concentration and unit.
+
+### Indicative AQI
+
+For each horizon, the notebook calculates pollutant sub-indices using CPCB-style concentration breakpoints and identifies the highest sub-index as the indicative AQI.
+
+The dominant pollutant is the pollutant associated with that highest sub-index.
+
+### Trend Analysis
+
+Trend classification compares the +1-hour and +72-hour forecasts.
+
+| Trend | Interpretation |
+|---|---|
+| Increasing | Forecast concentration rises |
+| Decreasing | Forecast concentration falls |
+| Approximately stable | Change remains within the configured tolerance |
+
+The default stability tolerance is ±5%.
+
+## Evaluation and Performance
+
+AeroCast includes an optional historical inference comparison in the forecasting notebook.
+
+However, **no verified model-performance metrics are currently published in this repository**.
+
+The existence of a reference training script with a 2025 test period does not independently prove that the supplied model files were trained exclusively on data before 2025.
+
+### Historical Inference Comparison
+
+The notebook can calculate:
+
+| Metric | Purpose |
+|---|---|
+| MAE | Mean Absolute Error |
+| RMSE | Root Mean Squared Error |
+| R² | Coefficient of Determination |
+| Persistence MAE | Error from predicting the current value |
+| MAE Gain vs Persistence | Comparison with the persistence baseline |
+
+The optional evaluation workflow uses:
+
+- Evaluation origins every six hours.
+- All available stations.
+- Evaluation start: `2025-01-01` UTC.
+- Actual target: same-station measurement at \(t+h\).
+- Six forecast horizons for all seven pollutants.
+
+The output is saved as:
+
+`evaluation/aerocast_historical_inference_comparison.csv`
+
+This should be described as a **historical inference comparison**, not a certified held-out test, unless the original model training period is independently confirmed.
+
+MAE and RMSE retain the concentration unit of their respective pollutant, so their absolute values should not be compared directly across different pollutants.
+
+No claim is made that XGBoost outperforms another algorithm, as a verified comparative benchmark is not included.
+
+## Indicative AQI Calculation
+
+The AQI presented in AeroCast is an **indicative index**, calculated using CPCB-style pollutant concentration breakpoints.
+
+It is not an official CPCB AQI measurement.
+
+### Calculation
+
+For a concentration \(C\) within a breakpoint interval:
+
+\[
+I_p =
+\frac{I_{hi}-I_{lo}}{BP_{hi}-BP_{lo}}
+(C-BP_{lo})+I_{lo}
+\]
+
+The overall indicative AQI is:
+
+\[
+AQI = \max(I_p)
+\]
+
+where \(I_p\) is the pollutant sub-index.
+
+### AQI Categories
+
+| Category | AQI Range |
+|---|---:|
+| Good | 0–50 |
+| Satisfactory | 51–100 |
+| Moderately Polluted | 101–200 |
+| Poor | 201–300 |
+| Very Poor | 301–400 |
+| Severe | 401–500 |
+
+The implementation includes breakpoint tables for PM2.5, PM10, NO2, SO2, CO, O3 and NH3.
+
+### Important Calculation Limitations
+
+Official CPCB AQI calculations use prescribed averaging periods:
+
+- 24-hour averages for PM2.5, PM10, NO2, SO2 and NH3.
+- 8-hour maximum moving averages for CO and O3.
+
+AeroCast predicts concentrations at individual hourly horizons. Those hourly forecasts cannot be treated as the prescribed 24-hour or 8-hour averages.
+
+Additional implementation rules include:
+
+- At least three pollutant sub-indices must be available.
+- At least one of PM2.5 or PM10 must be available.
+- The open-ended Severe breakpoint is extrapolated using the width of the preceding band and capped at 500.
+- The headline AQI represents the peak across the six forecast horizons.
+
+Consequently, the dashboard's AQI should be interpreted as an analytical indicator, not an official air-quality bulletin or a regulatory/public-health measurement.
+
+## Technology Stack
+
+| Layer | Technologies |
+|---|---|
+| Programming | Python |
+| Data processing | pandas, NumPy |
+| Data storage | Parquet, CSV |
+| Machine learning | XGBoost |
+| Evaluation | scikit-learn |
+| Visualisation | Matplotlib, Seaborn |
+| Backend | Node.js, Express |
+| CSV processing | csv-parse |
+| Frontend | HTML5, CSS3, JavaScript |
+| Charts | Chart.js |
+| Weather source | ERA5 / Copernicus CDS |
+| Air-quality source | CPCB |
+
+## Installation and Local Setup
 
 ### Prerequisites
 
-  -----------------------------------------------------------------------------------------------------
-  Needed for                          Requirement
-  ----------------------------------- -----------------------------------------------------------------
-  Dashboard only                      [Node.js](https://nodejs.org) LTS (v18 or newer, includes npm),
-                                      the three CSV files in `AeroCast_Dashboard/backend/evaluation/`,
-                                      internet access (Chart.js CDN)
+| Requirement | Purpose |
+|---|---|
+| Node.js 18 or newer | Dashboard backend |
+| npm | Dependency installation |
+| Python 3 | Forecasting notebook |
+| Jupyter Notebook | Running inference |
+| Parquet dataset | Forecast input |
+| 42 XGBoost model files | Forecast inference |
 
-  Regenerating forecasts (optional)   Python 3 (e.g. via Anaconda), Jupyter,
-                                      `pandas numpy pyarrow xgboost scikit-learn matplotlib seaborn`,
-                                      the Parquet dataset in `data/processed/` and the 42 model files
-                                      in `models/`
-  -----------------------------------------------------------------------------------------------------
+### 1. Clone the repository
 
-No pinned `requirements.txt` is currently included. The package versions
-used to save the pretrained XGBoost models are not documented here; use
-a compatible XGBoost version when loading the model files.
+```bash
+git clone <YOUR_AEROCAST_REPOSITORY_URL>
+cd AeroCast
+```
 
-### A. Run the dashboard locally
+### 2. Run the dashboard
 
-Replace `C:\path\to\AeroCast` with the folder where you cloned or copied
-the project.
+Navigate to the backend directory:
 
-``` cmd
-cd /d "C:\path\to\AeroCast\AeroCast_Dashboard\backend"
+```bash
+cd AeroCast_Dashboard/backend
 npm install
 npm start
 ```
 
-Open **http://localhost:3000** in your browser.
+Open:
 
-The backend reads the three dashboard CSVs from
-`AeroCast_Dashboard/backend/evaluation/`. When the server starts, its
-`Evaluation :` line should point to that folder, and all three required
-files should show `[found]`.
+```text
+http://localhost:3000
+```
 
-### B. Deploy the dashboard on Render
+The backend reads the three forecast CSV files from:
 
-The backend is a Node.js web service. To deploy the committed dashboard
-snapshot on [Render](https://render.com/), create a **Web Service**
-connected to this GitHub repository and use:
+```text
+AeroCast_Dashboard/backend/evaluation/
+```
 
-  Render setting   Value
-  ---------------- ------------------------------
-  Runtime          Node
-  Branch           `main`
-  Root Directory   `AeroCast_Dashboard/backend`
-  Build Command    `npm install`
-  Start Command    `npm start`
+All three files must be present for the complete dashboard to display its data.
 
-The service reads the three CSV files committed under
-`AeroCast_Dashboard/backend/evaluation/`. The dashboard does not run the
-Python notebook or load the XGBoost models in the hosted environment. A
-free instance may spin down when idle, depending on Render's current
-free-tier policy. The public service URL should be added here only after
-the deployment has been tested successfully.
+### 3. Regenerate forecasts (optional)
 
-### C. Regenerate the forecasts (optional)
+The forecasting notebook requires Python dependencies and the external dataset/model assets.
 
-1.  Open **Anaconda Prompt**, install the dependencies, and start
-    Jupyter from the `notebooks` folder:
+From the project root, install the required packages:
 
-    ``` cmd
-    cd /d "C:\path\to\AeroCast\notebooks"
-    pip install pandas numpy pyarrow xgboost scikit-learn matplotlib seaborn jupyter
-    jupyter notebook
-    ```
+```bash
+pip install pandas numpy pyarrow xgboost scikit-learn matplotlib seaborn jupyter
+```
 
-2.  Open `AeroCast_Forecasting.ipynb`. The notebook expects
-    `../data/processed/`, `../models/` and `../evaluation/` relative to
-    its own folder.
+Start Jupyter Notebook:
 
-3.  In Section 5 optionally set `STATION_ID` and `FORECAST_TIME` (both
-    default to `None`: first valid station, latest valid hour).
+```bash
+cd notebooks
+jupyter notebook
+```
 
-4.  Choose **Kernel → Restart & Run All**. The run stops with an
-    explanatory error if models are missing or incompatible.
+Open:
 
-5.  Section 18 overwrites the three CSV files in the project-level
-    `evaluation/` folder. Copy those three files into
-    `AeroCast_Dashboard/backend/evaluation/`, then click **Refresh
-    Data** in the dashboard.
+```text
+AeroCast_Forecasting.ipynb
+```
 
-Copy commands from the project root:
+The notebook expects the following project-level directories:
 
-``` cmd
+```text
+data/processed/
+models/
+evaluation/
+```
+
+After obtaining the required assets, use **Kernel → Restart & Run All**.
+
+The notebook performs compatibility checks before inference and stops if required models or features are unavailable.
+
+### 4. Update dashboard data
+
+After generating new forecasts, copy the three output CSV files into the dashboard backend's evaluation directory:
+
+```cmd
 copy evaluation\aerocast_forecast_results.csv AeroCast_Dashboard\backend\evaluation\
 copy evaluation\aerocast_aqi_forecast.csv AeroCast_Dashboard\backend\evaluation\
 copy evaluation\aerocast_trend_analysis.csv AeroCast_Dashboard\backend\evaluation\
 ```
 
-To use another port (default is `3000`, read from the `PORT` environment
-variable):
+Restart or refresh the dashboard to view the updated snapshot.
 
-``` cmd
-set PORT=3001 && npm start
+## API Documentation
+
+The Express backend exposes the exported forecast data through the following REST endpoints.
+
+Base URL:
+
+`http://localhost:3000`
+
+| Endpoint | Method | Description |
+|---|---|---|
+| `/api/health` | GET | Backend and data-file availability |
+| `/api/forecast` | GET | Forecast records |
+| `/api/aqi` | GET | Indicative AQI results |
+| `/api/trends` | GET | Pollutant trend analysis |
+| `/api/summary` | GET | Aggregated dashboard summary |
+| `/api/stations` | GET | Available monitoring stations |
+
+### Example: Health Check
+
+```bash
+curl http://localhost:3000/api/health
 ```
 
-(PowerShell: `$env:PORT=3001; npm start`)
+### Example: Forecast Data
 
-### Troubleshooting
-
-  ----------------------------------------------------------------------------------------------
-  Problem                             What to do
-  ----------------------------------- ----------------------------------------------------------
-  `'node' is not recognized` /        Install Node.js LTS, then close and reopen the terminal;
-  `'npm' is not recognized`           check with `node -v` and `npm -v`.
-
-  `npm install` fails or              Run `npm install` inside `AeroCast_Dashboard\backend` (the
-  `Cannot find module 'express'`      folder that contains `package.json`).
-
-  Dashboard shows "AeroCast backend   The server is not running. Start it with `npm start` and
-  unavailable"                        keep that terminal open.
-
-  Dashboard loads but shows a "Data   A CSV is absent from the folder printed on the
-  file missing" notice                `Evaluation :` line. Run the notebook or copy the files
-                                      there.
-
-  Console shows `[MISSING]` for all   Check that the three CSVs are in
-  CSVs although they exist            `AeroCast_Dashboard\backend\evaluation\` and that
-                                      `EVALUATION_DIR` in `server.js` points to that folder.
-
-  `Port 3000 is already in use`       Use another port (`set PORT=3001 && npm start`), or find
-  (`EADDRINUSE`)                      and stop the process: `netstat -ano \| findstr :3000` then
-                                      `taskkill /PID <pid> /F`.
-
-  Charts say "Chart.js could not be   Check internet access; the library is loaded from
-  loaded"                             `cdn.jsdelivr.net`.
-
-  Notebook stops at Section 7 or 8    Fewer than 42 model files were found, or a model's
-                                      expected features are not producible from the dataset.
-                                      Read the printed table/message; do not retrain to "fix"
-                                      it.
-
-  Notebook cannot find the Parquet    Check
-  file                                `data/processed/PM25_MASTER_CPCB_ERA5_2021_2025.parquet`
-                                      and that the notebook is inside `notebooks/`.
-  ----------------------------------------------------------------------------------------------
-
-## 12. API Documentation
-
-All endpoints use **GET** and return JSON. Responses are sent with
-`Cache-Control: no-store`. There are **no query parameters except
-`station` on `/api/forecast`**. Base URL locally:
-`http://localhost:3000`.
-
-Example values below are rounded and taken from the run shown in the
-screenshots; the exact decimals in your CSV will differ.
-
-### `GET /api/health`
-
-Service check, plus whether each expected CSV exists.
-
-``` json
-{
-  "status": "ok",
-  "project": "AeroCast",
-  "backend": "Node.js + Express",
-  "data_files": {
-    "aerocast_forecast_results.csv": true,
-    "aerocast_aqi_forecast.csv": true,
-    "aerocast_trend_analysis.csv": true
-  }
-}
-```
-
-### `GET /api/forecast`
-
-The rows of `aerocast_forecast_results.csv` as an array. Numeric columns
-are numbers; timestamps are ISO 8601 UTC. Optional
-`?station=<Station_ID>` filters to one station (HTTP 404
-`unknown_station` if the ID does not exist).
-
-``` json
-[
-  {
-    "Station_ID": "site_124",
-    "Station_Name": "site_124",
-    "Pollutant": "PM2.5",
-    "Horizon": 1,
-    "Forecast_Origin": "2025-12-31T23:00:00.000Z",
-    "Forecast_Time": "2026-01-01T00:00:00.000Z",
-    "Predicted_Concentration": 259.3,
-    "Unit": "µg/m³"
-  }
-]
-```
-
-``` cmd
+```bash
 curl http://localhost:3000/api/forecast?station=site_124
 ```
 
-### `GET /api/aqi`
+### Example: AQI Data
 
-The rows of `aerocast_aqi_forecast.csv`. The server adds `Horizon_h`
-(the horizon as a number).
-
-``` json
-[
-  {
-    "Horizon": "+24h",
-    "Forecast_Time": "2026-01-01T23:00:00.000Z",
-    "AQI": 440,
-    "Category": "Severe",
-    "Dominant_Pollutant": "PM2.5",
-    "Basis": "indicative: CPCB breakpoints applied to the forecast hourly concentration",
-    "Horizon_h": 24
-  }
-]
+```bash
+curl http://localhost:3000/api/aqi
 ```
 
-### `GET /api/trends`
+### Example: Trend Data
 
-The rows of `aerocast_trend_analysis.csv`. Empty cells (for example a
-missing `Current`) become `null`.
-
-``` json
-[
-  {
-    "Pollutant": "PM2.5",
-    "Unit": "µg/m³",
-    "Current": 299.0,
-    "+1h": 259.3,
-    "+72h": 250.3,
-    "Change": -9.0,
-    "Change_Percentage": -3.5,
-    "Trend": "Approximately stable"
-  }
-]
+```bash
+curl http://localhost:3000/api/trends
 ```
 
-Additional columns `Change_vs_Current_%` and `Trend_vs_Current` are also
-returned.
+### API Design Notes
 
-### `GET /api/summary`
+- All endpoints return JSON.
+- The API reads the three expected CSV files.
+- CSV data is re-read on each request.
+- Missing or malformed files produce structured errors.
+- The forecast endpoint supports station filtering.
+- The backend serves the frontend as static content.
 
-A compact dashboard summary derived from all three CSVs. Parts whose
-file is missing are `null`, and the missing files are listed.
+The API does not expose the Parquet dataset or pretrained model files.
 
-  --------------------------------------------------------------------------------------------------------------------------------------------------------
-  Field                               Meaning
-  ----------------------------------- --------------------------------------------------------------------------------------------------------------------
-  `station`                           `{ id, name }` of the first station in the forecast file
+## Project Structure
 
-  `forecast_origin`, `generated_at`   forecast origin timestamp; modification time of the forecast CSV
-
-  `current_values`                    `{ "<Pollutant>": { value, unit } }` from the trend file
-
-  `forecast_aqi`                      `{ peak: { horizon, horizon_hours, forecast_time, aqi, category, dominant_pollutant }, by_horizon: [...], basis }`
-
-  `dominant_pollutant`                `{ at_peak, most_frequent, counts }`
-
-  `overall_trend`                     `{ pollutant: "PM2.5", trend, change_percentage, counts }`
-
-  `models`                            `{ pollutants, horizons, forecasts_available, expected: 42, complete }`
-
-  `sources`, `missing_files`,         file names, row counts and modification times; problems found
-  `errors`                            
-  --------------------------------------------------------------------------------------------------------------------------------------------------------
-
-### `GET /api/stations`
-
-Unique stations found in the forecast file.
-
-``` json
-[ { "id": "site_124", "name": "site_124" } ]
-```
-
-### Errors
-
-``` json
-{
-  "error": "missing_file",
-  "message": "aerocast_aqi_forecast.csv was not found in the evaluation folder. Run the AeroCast notebook to export it.",
-  "file": "aerocast_aqi_forecast.csv"
-}
-```
-
-  -----------------------------------------------------------------------
-  HTTP                    `error`                 Cause
-  ----------------------- ----------------------- -----------------------
-  404                     `missing_file`          Expected CSV absent
-
-  404                     `unknown_station`       `?station=` value not
-                                                  in the forecast file
-
-  404                     `not_found`             Unknown `/api/*` path
-
-  500                     `parse_error`,          Malformed CSV, missing
-                          `schema_mismatch`,      columns, or unreadable
-                          `read_error`            file
-  -----------------------------------------------------------------------
-
-The API reads exactly three hard-coded filenames; no request parameter
-is used to build a file path.
-
-## 13. Project Limitations
-
--   **Historical data and a fixed forecast origin.** The dataset ends on
-    31 Dec 2025. The exported forecast shown in the screenshots starts
-    from 31 Dec 2025, 23:00 UTC (the last hour of data), so there are no
-    later observations against which that forecast can be compared.
--   **Not a live service.** There is no data ingestion, scheduling or
-    automatic forecast regeneration. The dashboard shows exported CSVs;
-    **Refresh Data** only re-reads them and never runs Python or the
-    models.
--   **One station per export.** The notebook forecasts one station per
-    run; the current export contains one station even though the dataset
-    has 15. If several stations were exported, the AQI and trend files
-    would still describe only the latest notebook run.
--   **Indicative AQI only** --- see [Section
-    10](#10-indicative-aqi-calculation-and-limitations).
--   **Independent per-horizon models.** Each horizon is a separate model
-    with no consistency constraint, so a forecast trajectory can be
-    non-monotonic or jumpy. Interpret individual points with caution;
-    this has not been analysed as a model error.
--   **No verified accuracy figures** are published yet ([Section
-    8](#8-evaluation-and-performance)).
--   **Training provenance is external.** The models were trained
-    upstream; the training run is not reproduced or documented by the
-    notebook, and the JSON files do not record their training period.
--   **Single city, five years of history**; behaviour outside that
-    regime is unknown.
--   **Weather is reanalysis, not forecast.** The forecast uses weather
-    features at the forecast origin (and their past values); it does not
-    use forecast weather for the target hours.
--   **Local-use dashboard.** No authentication, tests or deployment
-    configuration are included in the application code; the dashboard is
-    not presented as a production service.
-
-## 14. Future Improvements
-
-*These are ideas, not existing features.*
-
--   A reproducible training and evaluation pipeline with a documented
-    chronological split and stored metrics.
--   Rolling-origin (walk-forward) time-series validation and per-horizon
-    error analysis.
--   Forecast monitoring and error tracking against subsequently observed
-    values.
--   Official-style AQI calculation using the prescribed 24 h / 8 h
-    averaging windows.
--   Automated forecast regeneration (for example a scheduled job or a
-    small Python inference service behind the existing `dataProvider`
-    layer in `server.js`).
--   Live or scheduled data ingestion.
--   Multi-station export and per-station AQI/trend files.
--   Automated tests (backend API, notebook smoke test) and continuous
-    integration.
--   Data and model versioning (for example DVC or Git LFS) and a
-    `requirements.txt`/environment file.
-
-## 15. Project Structure
-
-``` text
+```text
 AeroCast/
+│
 ├── README.md
 ├── .gitignore
+│
 ├── data/
 │   └── processed/
-│       └── PM25_MASTER_CPCB_ERA5_2021_2025.parquet   # local asset; not committed
-├── models/                                           # 42 pretrained XGBoost JSON files; not committed
-├── evaluation/                                       # notebook-generated outputs; ignored by Git
-├── images/                                           # README dashboard screenshots
+│       └── PM25_MASTER_CPCB_ERA5_2021_2025.parquet
+│
+├── models/
+│   └── 42 pretrained XGBoost JSON models
+│
+├── evaluation/
+│   └── Notebook-generated outputs
+│
+├── images/
 │   ├── aerocast-overview.png
 │   ├── aerocast-forecast.png
 │   ├── aerocast-aqi.png
 │   ├── aerocast-pollutants.png
 │   └── aerocast-trends.png
+│
 ├── notebooks/
 │   └── AeroCast_Forecasting.ipynb
+│
 └── AeroCast_Dashboard/
+    │
     ├── backend/
     │   ├── package.json
     │   ├── package-lock.json
@@ -946,6 +621,7 @@ AeroCast/
     │       ├── aerocast_forecast_results.csv
     │       ├── aerocast_aqi_forecast.csv
     │       └── aerocast_trend_analysis.csv
+    │
     └── frontend/
         ├── index.html
         ├── style.css
@@ -954,98 +630,95 @@ AeroCast/
             └── favicon.svg
 ```
 
-The Express server serves only `AeroCast_Dashboard/frontend/` as static
-content. The three CSV files are read by the backend from
-`AeroCast_Dashboard/backend/evaluation/`; the processed dataset, model
-files and notebook are not exposed over HTTP.
+The Parquet dataset and model files are local assets and are not committed to the repository. The dashboard uses the three committed CSV snapshots.
 
-## 16. Skills Demonstrated
+## Limitations and Future Scope
 
-**Personal implementation work in this repository**
+### Current Limitations
 
--   *Applied ML integration:* discovering and inspecting 42 pretrained
-    models, verifying feature compatibility per model, running read-only
-    inference, and guarding against future-data leakage.
--   *Time-series feature handling:* station-wise lag/rolling/calendar
-    recipes and checks that they use past information only.
--   *Environmental data analysis:* multi-pollutant forecasts,
-    dominant-pollutant logic, trend classification, CPCB-style
-    breakpoint AQI with explicit documentation of its limits.
--   *Forecast output processing:* structured CSV exports with a stable
-    schema.
--   *API development:* Express REST API with schema validation, error
-    responses and path-safe file access.
--   *Frontend visualisation:* a responsive vanilla-JavaScript dashboard
-    with Chart.js, loading/empty/error states and accessible
-    interactions.
--   *Backend/frontend integration and documentation.*
+- Historical dataset coverage is limited to Delhi and 15 monitoring stations.
+- The dataset ends on 31 December 2025.
+- The current dashboard displays an exported forecast snapshot.
+- Forecast generation is a manual notebook workflow.
+- The system forecasts one station per notebook run.
+- AQI values are indicative rather than official CPCB AQI.
+- Model training provenance is external to this repository.
+- No verified accuracy metrics are currently published.
+- ERA5 reanalysis is not a future weather forecast.
+- Independent horizon models may produce non-smooth forecast trajectories.
+- The application is not a production-grade public-health monitoring service.
 
-**Inherited from other contributors (not claimed as personal work)**
+### Future Improvements
 
--   The 42 pretrained XGBoost models and the training that produced
-    them.
--   The upstream CPCB + ERA5 data-preparation workflow that produced the
-    processed Parquet dataset; its preparer's identity is not recorded
-    in the supplied project files.
+- Reproducible model training and evaluation pipeline.
+- Chronological and rolling-origin validation.
+- Per-pollutant and per-horizon error analysis.
+- Forecast monitoring against subsequently observed values.
+- Official-style AQI calculation using prescribed averaging windows.
+- Automated data ingestion and forecast generation.
+- Multi-station forecasting and station-specific analytical outputs.
+- Model and dataset versioning.
+- Automated notebook and API tests.
+- Integration of a Python inference service with the existing dashboard backend.
 
-## 17. Author, Credits and License
+## Skills Demonstrated
 
-### Author
+- Applied machine-learning model integration.
+- XGBoost model inspection and inference.
+- Environmental data analysis.
+- Time-series feature engineering.
+- Historical lag and rolling-statistic validation.
+- Multi-pollutant forecasting workflows.
+- AQI breakpoint calculations.
+- Trend and dominant-pollutant analysis.
+- Python data processing and CSV exports.
+- REST API development using Node.js and Express.
+- Responsive frontend development.
+- Interactive dashboard development with Chart.js.
+- End-to-end integration and technical documentation.
 
-**Rounak Ghosh** --- B.Tech, Information Technology, Asansol Engineering
-College\
+## Data Sources and References
+
+**Central Pollution Control Board (CPCB)**  
+Source of the historical air-quality observations used in the compiled dataset.
+
+**ERA5 — Copernicus Climate Change Service**
+
+Hersbach, H. et al. (2023). *ERA5 hourly data on single levels from 1940 to present.*
+
+DOI: [10.24381/cds.adbb2d47](https://doi.org/10.24381/cds.adbb2d47)
+
+**Libraries and Frameworks**
+
+- [XGBoost](https://xgboost.ai/)
+- [pandas](https://pandas.pydata.org/)
+- [NumPy](https://numpy.org/)
+- [scikit-learn](https://scikit-learn.org/)
+- [Express](https://expressjs.com/)
+- [Chart.js](https://www.chartjs.org/)
+- [csv-parse](https://csv.js.org/parse/)
+
+## Author
+
+**Rounak Ghosh**  
+B.Tech — Information Technology  
+Asansol Engineering College, West Bengal, India
+
 GitHub: [rounakghosh345123](https://github.com/rounakghosh345123)
 
-### Credits
+## Project Status
 
--   **Central Pollution Control Board (CPCB), India** --- source of the
-    air-quality observations used in the compiled dataset. The original
-    download URL and the compiled dataset's redistribution terms were
-    not supplied with this project.
--   **ERA5 reanalysis** --- Copernicus Climate Change Service (C3S) /
-    ECMWF, accessed through the Climate Data Store. Reference:
-    Hersbach, H. et al. (2023), *ERA5 hourly data on single levels from
-    1940 to present*, C3S CDS, DOI:
-    [10.24381/cds.adbb2d47](https://doi.org/10.24381/cds.adbb2d47).
--   **Pretrained XGBoost models** --- supplied by an external
-    contributor. The contributor's name, profile and training commit
-    were not included in the project materials, so no identity is
-    attributed here.
--   **Upstream CPCB--ERA5 processed dataset** --- prepared before the
-    AeroCast notebook workflow. The preparer's identity is not recorded
-    in the supplied project files.
--   Open-source software: [XGBoost](https://xgboost.ai),
-    [pandas](https://pandas.pydata.org), [NumPy](https://numpy.org),
-    [scikit-learn](https://scikit-learn.org),
-    [Express](https://expressjs.com),
-    [csv-parse](https://csv.js.org/parse/), and
-    [Chart.js](https://www.chartjs.org).
+AeroCast currently provides a working forecasting-inference workflow, exported multi-pollutant forecast results, a CSV-backed REST API, and an interactive dashboard.
 
-### License
+The deployed dashboard is available here:
 
-No `LICENSE` file is included in this repository. Accordingly, the
-source code is not currently offered under an open-source licence and
-should be treated as **all rights reserved**. The dataset and pretrained
-model files are separate third-party materials; their reuse and
-redistribution are subject to the terms of their respective providers.
+**[Open AeroCast Live Dashboard](https://aerocast-l6mz.onrender.com/)**
 
-## 18. Project Status and Reproducibility Notes
+The live dashboard presents the committed forecast snapshot. Generating new forecasts still requires the local Python notebook and the separately obtained dataset and pretrained model assets.
 
--   The GitHub repository contains the notebook, dashboard source,
-    screenshots and the three small CSV exports used by the dashboard.
--   The processed Parquet dataset and 42 pretrained XGBoost model files
-    are not included in the repository. The notebook cannot be rerun
-    from this repository alone without obtaining those assets
-    separately.
--   The supplied CSVs are a saved forecast snapshot, not a live data
-    feed. The displayed forecast origin is **31 December 2025, 23:00
-    UTC**.
--   The model files' original training provenance and the compiled CPCB
-    dataset's detailed source terms are not recorded in the supplied
-    project materials.
--   No verified accuracy metrics or open-source licence are currently
-    published.
--   The dashboard backend is configured to serve the committed CSV
-    snapshot from `AeroCast_Dashboard/backend/evaluation/`. A public
-    deployment URL is not listed here because a successful live
-    deployment has not yet been confirmed.
+---
+
+<p align="center">
+  <strong>AeroCast</strong><br>
+  Multi-Pollutant Forecasting. Data-Driven Insights. Cleaner Decisions.
+</p>
